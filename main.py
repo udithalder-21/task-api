@@ -1,14 +1,24 @@
+from typing import Optional
 from fastapi import FastAPI
-from pydantic import BaseModel
+from sqlmodel import Field, Session, SQLModel, create_engine, select
 
-class Task(BaseModel):
-    title: str
-    description: str = "No description"
-    completed: bool = False
 
-app = FastAPI()
+class Task(SQLModel, table=True):
+  id: Optional[int] = Field(default=None, primary_key=True)
+  title: str
+  description: str = "No description"
+  completed: bool = False
 
-tasks = []
+
+engine = create_engine("sqlite:///database.db")
+
+
+def create_db_and_tables():
+  SQLModel.metadata.create_all(engine)
+
+
+app = FastAPI(on_startup=[create_db_and_tables])
+
 
 @app.get("/")
 def home():
@@ -16,23 +26,41 @@ def home():
 
 @app.post("/tasks")
 def add_task(task: Task):
-    tasks.append(task.model_dump())
-    return {"status": "Added", "all_tasks": tasks}
+    with Session(engine) as session:
+        session.add(task)
+        session.commit()
+        session.refresh(task)
+        return task
+
 
 @app.get("/tasks")
 def get_all_tasks():
-    return {"No of Tasks": len(tasks), "Tasks": tasks}
+    with Session(engine) as session:
+        saved_tasks = session.exec(select(Task)).all()
+        return {"total_tasks": len(saved_tasks), "tasks": saved_tasks}
 
-@app.delete("/tasks/{task_index}")
-def delete_task(task_index: int):
-    if task_index < 0 or task_index >= len(tasks):
-        return {"Error": "Task not found"}
-    removed_task = tasks.pop(task_index)
-    return {"Status": "Deleted", "Removed": removed_task, "Remaining_tasks": tasks}
 
-@app.put("/tasks/{task_index}")
-def updated_task(task_index: int, updated_task: Task):
-    if task_index < 0 or task_index >= len(tasks):
-        return {"Error": "task not found"}
-    tasks[task_index] = updated_task.model_dump()
-    return {"Status": "Updated", "Updated_task": tasks, "Remaining_tasks": tasks}
+@app.delete("/tasks/{task_id}")
+def delete_task(task_id: int):
+    with Session(engine) as session:
+        task = session.get(Task, task_id)
+        if not task:
+            return {"Error": "Task not found"}
+        session.delete(task)
+        session.commit()
+        return {"Status": "Deleted", "Removed_id": task_id}
+
+
+@app.put("/tasks/{task_id}")
+def update_task(task_id: int, updated_task: Task):
+    with Session(engine) as session:
+        task = session.get(Task, task_id)
+        if not task:
+            return {"Error": "Task not found"}
+        task.title = updated_task.title
+        task.description = updated_task.description
+        task.completed = updated_task.completed
+        session.add(task)
+        session.commit()
+        session.refresh(task)
+        return {"Status": "Updated", "Updated_task": task}
