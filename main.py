@@ -1,5 +1,5 @@
 from typing import Optional
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
 
@@ -34,9 +34,12 @@ def add_task(task: Task):
 
 
 @app.get("/tasks")
-def get_all_tasks():
+def get_all_tasks(completed: Optional[bool] = None):
     with Session(engine) as session:
-        saved_tasks = session.exec(select(Task)).all()
+        statement = select(Task)
+        if completed is not None:
+            statement = statement.where(Task.completed == completed)
+        saved_tasks = session.exec(statement).all()
         return {"total_tasks": len(saved_tasks), "tasks": saved_tasks}
 
 
@@ -45,7 +48,8 @@ def delete_task(task_id: int):
     with Session(engine) as session:
         task = session.get(Task, task_id)
         if not task:
-            return {"Error": "Task not found"}
+            raise HTTPException(status_code=404, detail="Task not found")
+
         session.delete(task)
         session.commit()
         return {"Status": "Deleted", "Removed_id": task_id}
@@ -56,7 +60,8 @@ def update_task(task_id: int, updated_task: Task):
     with Session(engine) as session:
         task = session.get(Task, task_id)
         if not task:
-            return {"Error": "Task not found"}
+            raise HTTPException(status_code=404, detail="Task not found")
+        
         task.title = updated_task.title
         task.description = updated_task.description
         task.completed = updated_task.completed
